@@ -9,7 +9,13 @@ CREATE TABLE "fight_reaction_logs" (
 	"result" varchar(10) NOT NULL,
 	"attempt" integer NOT NULL,
 	"reaction_ms" integer NOT NULL,
+	"client_reaction_ms" integer,
+	"input" varchar(5),
 	"combo_before" integer NOT NULL,
+	"hp_self" integer NOT NULL,
+	"hp_enemy" integer NOT NULL,
+	"stake_type" varchar(20) NOT NULL,
+	"stake_amount" integer NOT NULL,
 	"pressed_at" timestamp with time zone NOT NULL
 );
 --> statement-breakpoint

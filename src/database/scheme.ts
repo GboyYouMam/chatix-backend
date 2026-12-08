@@ -588,7 +588,13 @@ export const fightReactionLogs = pgTable(
     result: varchar('result', { length: 10 }).notNull(),
     attempt: integer('attempt').notNull(),
     reactionMs: integer('reaction_ms').notNull(),
+    clientReactionMs: integer('client_reaction_ms'),
+    input: varchar('input', { length: 5 }),
     comboBefore: integer('combo_before').notNull(),
+    hpSelf: integer('hp_self').notNull(),
+    hpEnemy: integer('hp_enemy').notNull(),
+    stakeType: varchar('stake_type', { length: 20 }).notNull(),
+    stakeAmount: integer('stake_amount').notNull(),
     pressedAt: timestamp('pressed_at', { withTimezone: true }).notNull(),
   },
   (table) => ({

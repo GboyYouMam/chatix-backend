@@ -104,7 +104,7 @@ describe('FightClubService', () => {
     match.player2.hp = 6;
 
     for (let index = 0; index < 3; index += 1) {
-      const prompt = match.prompt;
+      const prompt = match.player1.prompt;
       const result = await service.handleHit(
         creator.userId,
         creatorSocket.id,
@@ -130,7 +130,7 @@ describe('FightClubService', () => {
     const match = matches.get(matchId);
     if (!match) throw new Error('expected match');
     match.player2.hp = 1;
-    const prompt = match.prompt;
+    const prompt = match.player1.prompt;
     const wrongKey = prompt.key === 'A' ? 'B' : 'A';
     const hit = (k: string, at: number) =>
       service.handleHit(
@@ -141,7 +141,7 @@ describe('FightClubService', () => {
       );
 
     await hit(prompt.key, prompt.sentAt + 50);
-    await hit(wrongKey, prompt.sentAt + 1100);
+    await hit(wrongKey, prompt.sentAt + 500);
     expect(reactionLogs.insertMany).not.toHaveBeenCalled();
     await hit(prompt.key, prompt.sentAt + 2200);
 
@@ -152,7 +152,13 @@ describe('FightClubService', () => {
       promptId: prompt.promptId,
       promptIndex: 1,
       promptKey: prompt.key,
+      clientReactionMs: null,
+      input: null,
       comboBefore: 0,
+      hpSelf: 30,
+      hpEnemy: 1,
+      stakeType: 'aura',
+      stakeAmount: 7,
     };
     expect(reactionLogs.insertMany).toHaveBeenCalledWith([
       {
@@ -168,8 +174,8 @@ describe('FightClubService', () => {
         pressedKey: wrongKey,
         result: 'wrong_key',
         attempt: 2,
-        reactionMs: 1100,
-        pressedAt: prompt.sentAt + 1100,
+        reactionMs: 500,
+        pressedAt: prompt.sentAt + 500,
       },
       {
         ...base,
@@ -182,18 +188,92 @@ describe('FightClubService', () => {
     ]);
   });
 
+  it('gives each player their own prompt that only their own hit advances', async () => {
+    const { matchId, creatorSocket } = makeFight();
+    const match = matches.get(matchId);
+    if (!match) throw new Error('expected match');
+    expect(roomEmit).toHaveBeenCalledWith('fight:start', {
+      matchId,
+      prompts: {
+        p1: {
+          promptId: match.player1.prompt.promptId,
+          key: match.player1.prompt.key,
+        },
+        p2: {
+          promptId: match.player2.prompt.promptId,
+          key: match.player2.prompt.key,
+        },
+      },
+    });
+    const mine = match.player1.prompt;
+    const theirs = match.player2.prompt;
+    expect(mine.promptId).not.toBe(theirs.promptId);
+
+    const result = await service.handleHit(
+      creator.userId,
+      creatorSocket.id,
+      { matchId, promptId: mine.promptId, k: mine.key },
+      mine.sentAt + 300,
+    );
+
+    expect(match.player1.prompt.promptId).not.toBe(mine.promptId);
+    expect(match.player2.prompt).toBe(theirs);
+    expect(result).toMatchObject({
+      kind: 'hit',
+      update: {
+        prompts: { p2: { promptId: theirs.promptId, key: theirs.key } },
+      },
+    });
+    await expect(
+      service.handleHit(
+        challenger.userId,
+        match.player2.socketId,
+        { matchId, promptId: theirs.promptId, k: theirs.key },
+        theirs.sentAt + 400,
+      ),
+    ).resolves.toMatchObject({ kind: 'hit' });
+  });
+
+  it('does not build a crit combo on hits against a stunned enemy', async () => {
+    const { matchId, creatorSocket } = makeFight();
+    const match = matches.get(matchId);
+    if (!match) throw new Error('expected match');
+    const theirs = match.player2.prompt;
+    await service.handleHit(
+      challenger.userId,
+      match.player2.socketId,
+      { matchId, promptId: theirs.promptId, k: '!' },
+      theirs.sentAt + 200,
+    );
+    const hitAt = (at: number) => {
+      const prompt = match.player1.prompt;
+      return service.handleHit(
+        creator.userId,
+        creatorSocket.id,
+        { matchId, promptId: prompt.promptId, k: prompt.key },
+        at,
+      );
+    };
+
+    await hitAt(theirs.sentAt + 300);
+    expect(match.player1.combo).toBe(0);
+    expect(match.player2.hp).toBe(29);
+    await hitAt(theirs.sentAt + 700);
+    expect(match.player1.combo).toBe(1);
+  });
+
   it('rejects stale prompts, including a prompt after it was used', async () => {
     const { matchId, creatorSocket } = makeFight();
     const match = matches.get(matchId);
     if (!match) throw new Error('expected match');
-    const oldPromptId = match.prompt.promptId;
+    const oldPromptId = match.player1.prompt.promptId;
     await service.handleHit(
       creator.userId,
       creatorSocket.id,
-      { matchId, promptId: oldPromptId, k: match.prompt.key },
+      { matchId, promptId: oldPromptId, k: match.player1.prompt.key },
       1150,
     );
-    const currentPrompt = match.prompt;
+    const currentPrompt = match.player1.prompt;
     expect(currentPrompt.promptId).not.toBe(oldPromptId);
     const result = await service.handleHit(
       creator.userId,
@@ -206,7 +286,7 @@ describe('FightClubService', () => {
 
   it('treats a hit before 120 ms as a miss and a hit at 120 ms as valid', async () => {
     const earlyFight = makeFight();
-    const earlyPrompt = matches.get(earlyFight.matchId)?.prompt;
+    const earlyPrompt = matches.get(earlyFight.matchId)?.player1.prompt;
     if (!earlyPrompt) throw new Error('expected prompt');
     expect(
       await service.handleHit(
@@ -219,10 +299,10 @@ describe('FightClubService', () => {
         },
         earlyPrompt.sentAt + 119,
       ),
-    ).toEqual({ kind: 'miss', stunMs: 1000 });
+    ).toEqual({ kind: 'miss', stunMs: 400 });
 
     const validFight = makeFight();
-    const validPrompt = matches.get(validFight.matchId)?.prompt;
+    const validPrompt = matches.get(validFight.matchId)?.player1.prompt;
     if (!validPrompt) throw new Error('expected prompt');
     expect(
       await service.handleHit(
@@ -240,7 +320,7 @@ describe('FightClubService', () => {
 
   it('rejects a non-player, foreign socket, and stunned player', async () => {
     const { matchId, creatorSocket } = makeFight();
-    const prompt = matches.get(matchId)?.prompt;
+    const prompt = matches.get(matchId)?.player1.prompt;
     if (!prompt) throw new Error('expected prompt');
     const dto = { matchId, promptId: prompt.promptId, k: prompt.key };
     await expect(
@@ -267,7 +347,7 @@ describe('FightClubService', () => {
     const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
 
     for (let index = 0; index < 13; index += 1) {
-      const prompt = match.prompt;
+      const prompt = match.player1.prompt;
       await service.handleHit(
         creator.userId,
         creatorSocket.id,
@@ -373,7 +453,7 @@ describe('FightClubService', () => {
     if (!match) throw new Error('expected match');
     match.player2.hp = 1;
     repo.settle.mockRejectedValue(new Error('database unavailable'));
-    const prompt = match.prompt;
+    const prompt = match.player1.prompt;
 
     const result = await service.handleHit(
       creator.userId,

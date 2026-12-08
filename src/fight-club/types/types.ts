@@ -19,6 +19,8 @@ export interface PlayerState {
   stunnedUntil: number;
   lastHitAt: number;
   hitTimestamps: number[];
+  prompt: FightPrompt;
+  promptIndex: number;
   attemptPromptId: string;
   attempts: number;
 }
@@ -35,7 +37,13 @@ export interface ReactionEntry {
   result: ReactionResult;
   attempt: number;
   reactionMs: number;
+  clientReactionMs: number | null;
+  input: 'key' | 'touch' | null;
   comboBefore: number;
+  hpSelf: number;
+  hpEnemy: number;
+  stakeType: StakeVaries;
+  stakeAmount: number;
   pressedAt: number;
 }
 
@@ -60,7 +68,8 @@ export interface FightUpdate {
   matchId: string;
   hp: Record<string, number>;
   combo: Record<string, number>;
-  prompt: { promptId: string; key: string };
+  // Each player races through their own prompt stream, keyed by user id.
+  prompts: Record<string, { promptId: string; key: string }>;
   isCrit?: boolean;
   damage?: number;
   attackerId?: string;
@@ -100,8 +109,6 @@ export interface MatchState {
   title: string;
   player1: PlayerState;
   player2: PlayerState;
-  prompt: FightPrompt;
-  promptIndex: number;
   reactions: ReactionEntry[];
   stakeType: StakeVaries;
   stakeAmount: number;

@@ -57,9 +57,9 @@ describe('FightClubGateway', () => {
       matchId: '00000000-0000-4000-8000-000000000001',
       hp: { p1: 30, p2: 0 },
       combo: { p1: 1, p2: 0 },
-      prompt: {
-        promptId: '00000000-0000-4000-8000-000000000002',
-        key: 'A',
+      prompts: {
+        p1: { promptId: '00000000-0000-4000-8000-000000000002', key: 'A' },
+        p2: { promptId: '00000000-0000-4000-8000-000000000003', key: 'B' },
       },
     };
     const result: HitResult = {
@@ -75,7 +75,7 @@ describe('FightClubGateway', () => {
 
     await gateway.handleHit(socket, {
       matchId: update.matchId,
-      promptId: update.prompt.promptId,
+      promptId: update.prompts.p1.promptId,
       k: 'A',
     });
 

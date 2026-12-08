@@ -1,5 +1,5 @@
 {
-  "id": "1f3db13d-c969-4e3d-9284-fd34b859afb5",
+  "id": "5b7675b3-d423-4884-8b35-34caabcaad7e",
   "prevId": "b4615a4b-e87a-4046-b518-ea99daa9e5eb",
   "version": "7",
   "dialect": "postgresql",
@@ -300,8 +300,44 @@
           "primaryKey": false,
           "notNull": true
         },
+        "client_reaction_ms": {
+          "name": "client_reaction_ms",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "input": {
+          "name": "input",
+          "type": "varchar(5)",
+          "primaryKey": false,
+          "notNull": false
+        },
         "combo_before": {
           "name": "combo_before",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "hp_self": {
+          "name": "hp_self",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "hp_enemy": {
+          "name": "hp_enemy",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "stake_type": {
+          "name": "stake_type",
+          "type": "varchar(20)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "stake_amount": {
+          "name": "stake_amount",
           "type": "integer",
           "primaryKey": false,
           "notNull": true
