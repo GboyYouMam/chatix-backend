@@ -137,7 +137,7 @@ describe('fight reaction logs (e2e)', () => {
       result: 'wrong_key',
       input: 'touch',
       client_reaction_ms: '150',
-      hp_self: '30',
+      hp_self: '40',
       stake_type: 'aura',
       stake_amount: '5',
     });
@@ -147,7 +147,7 @@ describe('fight reaction logs (e2e)', () => {
       input: 'key',
       prompt_index: '1',
       attempt: '1',
-      hp_enemy: '30',
+      hp_enemy: '40',
     });
     expect(Number(rows[1].reaction_ms)).toBeGreaterThanOrEqual(120);
     expect(rows.at(-1)?.prompt_index).toBe(String(hits));

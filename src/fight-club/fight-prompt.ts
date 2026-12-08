@@ -4,6 +4,11 @@ import type { FightPrompt } from './types/types';
 export const MIN_REACTION_MS = 120;
 export const STUN_MS = 400;
 export const HIT_COOLDOWN_MS = 150;
+// A flawless player needs 24 hits (8 streaks of 1 + 1 + 3) for a knockout.
+export const MAX_HP = 40;
+export const HIT_DAMAGE = 1;
+export const CRIT_STREAK = 3;
+export const CRIT_DAMAGE = 3;
 
 const KEYS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
