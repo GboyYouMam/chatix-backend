@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { Server } from 'socket.io';
 import { RequestUser } from '../auth/dto/request-user.dto';
 import { FightClubRepository } from './fight-club.repository';
+import { FightReactionLogRepository } from './fight-reaction-log.repository';
 import { AchievementsService } from '../achievements/achievements.service';
 import { FightCreateDto } from './dto/fight-create.dto';
 import { FightHitDto } from './dto/fight-hit.dto';
@@ -23,9 +24,12 @@ import {
   HitResult,
   MatchState,
   PlayerState,
+  ReactionResult,
 } from './types/types';
 
 const LOBBY_GRACE_MS = 10_000;
+// Keeps a match's in-memory buffer and its single batched insert bounded.
+const MAX_REACTIONS_PER_MATCH = 1000;
 
 @Injectable()
 export class FightClubService implements OnModuleDestroy {
@@ -41,6 +45,7 @@ export class FightClubService implements OnModuleDestroy {
   constructor(
     private readonly fightClubRepository: FightClubRepository,
     private readonly achievements: AchievementsService,
+    private readonly reactionLogs: FightReactionLogRepository,
   ) {}
 
   onModuleDestroy() {
@@ -59,6 +64,8 @@ export class FightClubService implements OnModuleDestroy {
       player1: this.createPlayer(user.userId, user.username, socketId),
       player2: this.createPlayer('', '', ''),
       prompt: { promptId: '', key: '', sentAt: 0 },
+      promptIndex: 0,
+      reactions: [],
       stakeType: payload.stakeType,
       stakeAmount: payload.stakeAmount,
       status: 'LOBBY',
@@ -152,15 +159,22 @@ export class FightClubService implements OnModuleDestroy {
       return { kind: 'rejected', reason: 'stale_prompt' };
     }
 
-    if (
-      now - match.prompt.sentAt < MIN_REACTION_MS ||
-      dto.k.toUpperCase() !== match.prompt.key
-    ) {
+    const pressedKey = dto.k.toUpperCase();
+    const tooFast = now - match.prompt.sentAt < MIN_REACTION_MS;
+    if (tooFast || pressedKey !== match.prompt.key) {
+      this.recordReaction(
+        match,
+        player,
+        pressedKey,
+        tooFast ? 'too_fast' : 'wrong_key',
+        now,
+      );
       player.stunnedUntil = now + STUN_MS;
       player.combo = 0;
       return { kind: 'miss', stunMs: STUN_MS };
     }
 
+    this.recordReaction(match, player, pressedKey, 'hit', now);
     player.lastHitAt = now;
     player.hitTimestamps.push(now);
     if (player.hitTimestamps.length > 11) player.hitTimestamps.shift();
@@ -188,6 +202,7 @@ export class FightClubService implements OnModuleDestroy {
     }
     enemy.hp = Math.max(0, enemy.hp - damage);
     match.prompt = createPrompt(now, match.prompt.key);
+    match.promptIndex += 1;
     const update = this.toUpdate(match);
     update.isCrit = isCrit;
     update.damage = damage;
@@ -253,7 +268,50 @@ export class FightClubService implements OnModuleDestroy {
     } finally {
       this.activeMatches.delete(matchId);
       this.clearCadence(match);
+      this.flushReactions(match);
     }
+  }
+
+  private recordReaction(
+    match: MatchState,
+    player: PlayerState,
+    pressedKey: string,
+    result: ReactionResult,
+    now: number,
+  ) {
+    if (player.attemptPromptId !== match.prompt.promptId) {
+      player.attemptPromptId = match.prompt.promptId;
+      player.attempts = 0;
+    }
+    player.attempts += 1;
+    if (match.reactions.length >= MAX_REACTIONS_PER_MATCH) return;
+    match.reactions.push({
+      matchId: match.matchId,
+      userId: player.id,
+      promptId: match.prompt.promptId,
+      promptIndex: match.promptIndex,
+      promptKey: match.prompt.key,
+      pressedKey,
+      result,
+      attempt: player.attempts,
+      reactionMs: now - match.prompt.sentAt,
+      comboBefore: player.combo,
+      pressedAt: now,
+    });
+  }
+
+  // Fire-and-forget: one batched insert per finished match, never on the hit path.
+  private flushReactions(match: MatchState) {
+    const reactions = match.reactions;
+    match.reactions = [];
+    if (reactions.length === 0) return;
+    this.reactionLogs.insertMany(reactions).catch((error: unknown) =>
+      this.logger.error({
+        event: 'fight.reaction_log.save_failed',
+        matchId: match.matchId,
+        err: error,
+      }),
+    );
   }
 
   async handlePlayerDisconnect(userId: string, socketId: string) {
@@ -296,6 +354,7 @@ export class FightClubService implements OnModuleDestroy {
       match.player2.joinedMatch
     ) {
       match.prompt = createPrompt(now);
+      match.promptIndex = 1;
       match.status = 'FIGHTING';
       this.logger.log({ event: 'fight.match.started', matchId });
       this.server.to(matchId).emit('fight:start', {
@@ -461,6 +520,8 @@ export class FightClubService implements OnModuleDestroy {
       stunnedUntil: 0,
       lastHitAt: 0,
       hitTimestamps: [],
+      attemptPromptId: '',
+      attempts: 0,
     };
   }
 

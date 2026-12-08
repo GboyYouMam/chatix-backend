@@ -19,6 +19,24 @@ export interface PlayerState {
   stunnedUntil: number;
   lastHitAt: number;
   hitTimestamps: number[];
+  attemptPromptId: string;
+  attempts: number;
+}
+
+export type ReactionResult = 'hit' | 'wrong_key' | 'too_fast';
+
+export interface ReactionEntry {
+  matchId: string;
+  userId: string;
+  promptId: string;
+  promptIndex: number;
+  promptKey: string;
+  pressedKey: string;
+  result: ReactionResult;
+  attempt: number;
+  reactionMs: number;
+  comboBefore: number;
+  pressedAt: number;
 }
 
 export interface FightState {
@@ -83,6 +101,8 @@ export interface MatchState {
   player1: PlayerState;
   player2: PlayerState;
   prompt: FightPrompt;
+  promptIndex: number;
+  reactions: ReactionEntry[];
   stakeType: StakeVaries;
   stakeAmount: number;
   status: FightStatus;

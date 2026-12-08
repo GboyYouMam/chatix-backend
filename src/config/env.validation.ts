@@ -48,10 +48,18 @@ class EnvConfig {
   MINIO_PUBLIC_URL_HAS_BUCKET = false;
   @IsOptional() @IsString() MINIO_REGION?: string;
   @Transform(({ value }) =>
-    value === undefined || value === '' ? true : value === true || value === 'true',
+    value === undefined || value === ''
+      ? true
+      : value === true || value === 'true',
   )
   @IsBoolean()
   ROOMS_AUTO_APPROVE = true;
+  @Transform(({ value }) =>
+    value === '' || value === undefined ? 48 : Number(value),
+  )
+  @IsInt()
+  @Min(1)
+  FIGHT_LOG_TTL_HOURS = 48;
 }
 
 export type EnvConfigValues = InstanceType<typeof EnvConfig>;

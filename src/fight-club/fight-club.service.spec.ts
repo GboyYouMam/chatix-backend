@@ -3,6 +3,7 @@ import { Test, TestingModule } from '@nestjs/testing';
 import type { RequestUser } from '../auth/dto/request-user.dto';
 import type { Server, Socket } from 'socket.io';
 import { FightClubRepository } from './fight-club.repository';
+import { FightReactionLogRepository } from './fight-reaction-log.repository';
 import { FightClubService } from './fight-club.service';
 import type { MatchState } from './types/types';
 import { AchievementsService } from '../achievements/achievements.service';
@@ -10,6 +11,7 @@ import { AchievementsService } from '../achievements/achievements.service';
 describe('FightClubService', () => {
   let service: FightClubService;
   let repo: { settle: jest.Mock; countRecentFights: jest.Mock };
+  let reactionLogs: { insertMany: jest.Mock };
   let roomEmit: jest.Mock;
   let serverEmit: jest.Mock;
   let fetchSockets: jest.Mock;
@@ -61,10 +63,12 @@ describe('FightClubService', () => {
       isClown: jest.fn().mockResolvedValue(false),
       recordCancelled: jest.fn().mockResolvedValue(undefined),
     };
+    reactionLogs = { insertMany: jest.fn().mockResolvedValue(undefined) };
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         FightClubService,
         { provide: FightClubRepository, useValue: repo },
+        { provide: FightReactionLogRepository, useValue: reactionLogs },
         {
           provide: AchievementsService,
           useValue: {
@@ -119,6 +123,63 @@ describe('FightClubService', () => {
       'ko',
     );
     expect(matches.has(matchId)).toBe(false);
+  });
+
+  it('buffers every key press and saves them in one batch when the match ends', async () => {
+    const { matchId, creatorSocket } = makeFight();
+    const match = matches.get(matchId);
+    if (!match) throw new Error('expected match');
+    match.player2.hp = 1;
+    const prompt = match.prompt;
+    const wrongKey = prompt.key === 'A' ? 'B' : 'A';
+    const hit = (k: string, at: number) =>
+      service.handleHit(
+        creator.userId,
+        creatorSocket.id,
+        { matchId, promptId: prompt.promptId, k },
+        at,
+      );
+
+    await hit(prompt.key, prompt.sentAt + 50);
+    await hit(wrongKey, prompt.sentAt + 1100);
+    expect(reactionLogs.insertMany).not.toHaveBeenCalled();
+    await hit(prompt.key, prompt.sentAt + 2200);
+
+    expect(reactionLogs.insertMany).toHaveBeenCalledTimes(1);
+    const base = {
+      matchId,
+      userId: 'p1',
+      promptId: prompt.promptId,
+      promptIndex: 1,
+      promptKey: prompt.key,
+      comboBefore: 0,
+    };
+    expect(reactionLogs.insertMany).toHaveBeenCalledWith([
+      {
+        ...base,
+        pressedKey: prompt.key,
+        result: 'too_fast',
+        attempt: 1,
+        reactionMs: 50,
+        pressedAt: prompt.sentAt + 50,
+      },
+      {
+        ...base,
+        pressedKey: wrongKey,
+        result: 'wrong_key',
+        attempt: 2,
+        reactionMs: 1100,
+        pressedAt: prompt.sentAt + 1100,
+      },
+      {
+        ...base,
+        pressedKey: prompt.key,
+        result: 'hit',
+        attempt: 3,
+        reactionMs: 2200,
+        pressedAt: prompt.sentAt + 2200,
+      },
+    ]);
   });
 
   it('rejects stale prompts, including a prompt after it was used', async () => {
