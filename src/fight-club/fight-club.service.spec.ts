@@ -10,7 +10,12 @@ import { AchievementsService } from '../achievements/achievements.service';
 
 describe('FightClubService', () => {
   let service: FightClubService;
-  let repo: { settle: jest.Mock; countRecentFights: jest.Mock };
+  let repo: {
+    settle: jest.Mock;
+    countRecentFights: jest.Mock;
+    isClown: jest.Mock;
+    recordCancelled: jest.Mock;
+  };
   let reactionLogs: { insertMany: jest.Mock };
   let roomEmit: jest.Mock;
   let serverEmit: jest.Mock;
@@ -260,6 +265,63 @@ describe('FightClubService', () => {
     expect(match.player2.hp).toBe(29);
     await hitAt(theirs.sentAt + 700);
     expect(match.player1.combo).toBe(1);
+  });
+
+  it('keeps one open challenge per creator', () => {
+    const first = createChallenge();
+    const second = createChallenge();
+    expect(second.matchId).toBe(first.matchId);
+    expect(service.listChallenges()).toHaveLength(1);
+  });
+
+  it('pulls an absent creator in and cancels if they never arrive', async () => {
+    jest.useFakeTimers();
+    const { matchId } = createChallenge();
+    const toRoom = (service.server as unknown as { to: jest.Mock }).to;
+
+    service.joinMatch(challenger, 's-duel-2', { matchId });
+    service.startMatch(matchId);
+
+    expect(matches.get(matchId)?.status).toBe('LOBBY');
+    expect(toRoom).toHaveBeenCalledWith('user:p1');
+    expect(roomEmit).toHaveBeenCalledWith('fight:opponent_joined', { matchId });
+    expect(service.listChallenges()).toHaveLength(0);
+
+    await jest.advanceTimersByTimeAsync(15_000);
+    expect(matches.has(matchId)).toBe(false);
+    expect(roomEmit).toHaveBeenCalledWith('fight:cancelled', {
+      reason: 'opponent_left',
+    });
+    expect(repo.recordCancelled).toHaveBeenCalledTimes(1);
+  });
+
+  it('starts once the pulled-in creator joins, with no late cancel', async () => {
+    jest.useFakeTimers();
+    const { matchId } = createChallenge();
+    service.joinMatch(challenger, 's-duel-2', { matchId });
+    service.joinMatch(creator, 's-duel-1', { matchId });
+    service.startMatch(matchId);
+    expect(matches.get(matchId)?.status).toBe('FIGHTING');
+    await jest.advanceTimersByTimeAsync(15_000);
+    expect(matches.get(matchId)?.status).toBe('FIGHTING');
+    expect(repo.recordCancelled).not.toHaveBeenCalled();
+  });
+
+  it('puts the challenge back on the board when the challenger leaves before the bell', async () => {
+    const { matchId } = createChallenge();
+    service.joinMatch(challenger, 's-duel-2', { matchId });
+    expect(service.listChallenges()).toHaveLength(0);
+
+    await service.handlePlayerDisconnect(challenger.userId, 's-duel-2');
+
+    expect(service.listChallenges()).toEqual([
+      expect.objectContaining({ id: matchId, creatorId: 'p1' }),
+    ]);
+    expect(serverEmit).toHaveBeenCalledWith(
+      'fight:challenge_created',
+      expect.objectContaining({ id: matchId }),
+    );
+    expect(matches.get(matchId)?.player2.id).toBe('');
   });
 
   it('rejects stale prompts, including a prompt after it was used', async () => {
