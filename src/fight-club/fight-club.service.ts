@@ -11,7 +11,11 @@ import { FightHitDto } from './dto/fight-hit.dto';
 import { FightJoinDto } from './dto/fight-join.dto';
 import {
   createPrompt,
+  CRIT_DAMAGE,
+  CRIT_STREAK,
   HIT_COOLDOWN_MS,
+  HIT_DAMAGE,
+  MAX_HP,
   isSuspiciousCadence,
   MIN_REACTION_MS,
   STUN_MS,
@@ -210,13 +214,13 @@ export class FightClubService implements OnModuleDestroy {
       });
     }
 
-    // A stunned enemy still takes the hit, but it does not build toward a crit.
-    if (now >= enemy.stunnedUntil) player.combo += 1;
-    enemy.combo = 0;
-    let damage = 1;
+    // The streak is the player's own accuracy: only their own miss breaks it,
+    // so speed and care are both rewarded and neither player can deny a crit.
+    player.combo += 1;
+    let damage = HIT_DAMAGE;
     let isCrit = false;
-    if (player.combo === 3) {
-      damage = 5;
+    if (player.combo === CRIT_STREAK) {
+      damage = CRIT_DAMAGE;
       isCrit = true;
       player.combo = 0;
     }
@@ -579,7 +583,7 @@ export class FightClubService implements OnModuleDestroy {
       username,
       socketId,
       joinedMatch,
-      hp: 30,
+      hp: MAX_HP,
       combo: 0,
       stunnedUntil: 0,
       lastHitAt: 0,

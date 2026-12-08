@@ -106,7 +106,7 @@ describe('FightClubService', () => {
     const { matchId, creatorSocket } = makeFight();
     const match = matches.get(matchId);
     if (!match) throw new Error('expected match');
-    match.player2.hp = 6;
+    match.player2.hp = 5;
 
     for (let index = 0; index < 3; index += 1) {
       const prompt = match.player1.prompt;
@@ -160,7 +160,7 @@ describe('FightClubService', () => {
       clientReactionMs: null,
       input: null,
       comboBefore: 0,
-      hpSelf: 30,
+      hpSelf: 40,
       hpEnemy: 1,
       stakeType: 'aura',
       stakeAmount: 7,
@@ -239,32 +239,41 @@ describe('FightClubService', () => {
     ).resolves.toMatchObject({ kind: 'hit' });
   });
 
-  it('does not build a crit combo on hits against a stunned enemy', async () => {
+  it('keeps a streak through enemy hits and breaks it only on an own miss', async () => {
     const { matchId, creatorSocket } = makeFight();
     const match = matches.get(matchId);
     if (!match) throw new Error('expected match');
-    const theirs = match.player2.prompt;
-    await service.handleHit(
-      challenger.userId,
-      match.player2.socketId,
-      { matchId, promptId: theirs.promptId, k: '!' },
-      theirs.sentAt + 200,
-    );
-    const hitAt = (at: number) => {
-      const prompt = match.player1.prompt;
+    const press = (who: 'player1' | 'player2', at: number, wrong = false) => {
+      const player = match[who];
       return service.handleHit(
-        creator.userId,
-        creatorSocket.id,
-        { matchId, promptId: prompt.promptId, k: prompt.key },
+        player.id,
+        who === 'player1' ? creatorSocket.id : player.socketId,
+        {
+          matchId,
+          promptId: player.prompt.promptId,
+          k: wrong ? '!' : player.prompt.key,
+        },
         at,
       );
     };
+    const t0 = match.player1.prompt.sentAt;
 
-    await hitAt(theirs.sentAt + 300);
+    await press('player1', t0 + 300);
+    await press('player2', t0 + 350);
+    await press('player1', t0 + 600);
+    expect(match.player1.combo).toBe(2);
+    expect(await press('player1', t0 + 900)).toMatchObject({
+      kind: 'hit',
+      update: { isCrit: true, damage: 3 },
+    });
+    expect(match.player2.hp).toBe(35);
     expect(match.player1.combo).toBe(0);
-    expect(match.player2.hp).toBe(29);
-    await hitAt(theirs.sentAt + 700);
-    expect(match.player1.combo).toBe(1);
+
+    await press('player2', t0 + 950);
+    expect(match.player2.combo).toBe(2);
+    await press('player2', t0 + 1300, true);
+    expect(match.player2.combo).toBe(0);
+    expect(match.player1.hp).toBe(38);
   });
 
   it('keeps one open challenge per creator', () => {
