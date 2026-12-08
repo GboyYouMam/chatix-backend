@@ -28,6 +28,8 @@ import {
 } from './types/types';
 
 const LOBBY_GRACE_MS = 10_000;
+// How long a challenger waits for a creator who is not in the match room.
+const START_GRACE_MS = 15_000;
 // Keeps a match's in-memory buffer and its single batched insert bounded.
 const MAX_REACTIONS_PER_MATCH = 1000;
 
@@ -38,6 +40,7 @@ export class FightClubService implements OnModuleDestroy {
     string,
     { timer: ReturnType<typeof setTimeout>; socketId: string }
   >();
+  private startGraceTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private suspiciousCadenceLogged = new Set<string>();
   public server: Server;
   private logger = new Logger('FightClubService');
@@ -51,6 +54,8 @@ export class FightClubService implements OnModuleDestroy {
   onModuleDestroy() {
     for (const { timer } of this.lobbyGraceTimers.values()) clearTimeout(timer);
     this.lobbyGraceTimers.clear();
+    for (const timer of this.startGraceTimers.values()) clearTimeout(timer);
+    this.startGraceTimers.clear();
   }
 
   createMatch(
@@ -58,6 +63,13 @@ export class FightClubService implements OnModuleDestroy {
     socketId: string,
     payload: FightCreateDto,
   ): FightChallenge {
+    // One open challenge per user: a second create returns the first, so the
+    // lobby cannot be flooded and no challenge is left without its creator.
+    for (const open of this.activeMatches.values()) {
+      if (open.status === 'LOBBY' && open.player1.id === user.userId) {
+        return this.toChallenge(open);
+      }
+    }
     const match: MatchState = {
       matchId: randomUUID(),
       title: payload.title.trim() || 'nameless basement duel',
@@ -108,6 +120,14 @@ export class FightClubService implements OnModuleDestroy {
       );
       this.clearLobbyGrace(user.userId, match.matchId);
       this.server?.emit('fight:challenge_removed', { matchId: match.matchId });
+      if (!match.player1.joinedMatch) {
+        // The creator is browsing the lobby: pull them in, and do not keep
+        // the challenger waiting forever if they never show up.
+        this.server
+          ?.to(`user:${match.player1.id}`)
+          .emit('fight:opponent_joined', { matchId: match.matchId });
+        this.scheduleStartGrace(match.matchId);
+      }
     } else {
       throw new WsException('fight is full');
     }
@@ -268,6 +288,7 @@ export class FightClubService implements OnModuleDestroy {
     } finally {
       this.activeMatches.delete(matchId);
       this.clearCadence(match);
+      this.clearStartGrace(matchId);
       this.flushReactions(match);
     }
   }
@@ -328,7 +349,13 @@ export class FightClubService implements OnModuleDestroy {
         (candidate) => candidate.id === userId,
       );
       if (!player || player.socketId !== socketId) continue;
-      if (match.status === 'LOBBY') {
+      if (match.status === 'LOBBY' && player === match.player2) {
+        // A challenger who leaves before the bell frees the slot at once, so
+        // the challenge goes back on the board instead of staying hidden.
+        match.player2 = this.createPlayer('', '', '');
+        this.clearStartGrace(matchId);
+        this.server.emit('fight:challenge_created', this.toChallenge(match));
+      } else if (match.status === 'LOBBY') {
         player.joinedMatch = false;
         this.scheduleLobbyGrace(userId, matchId, socketId);
       } else if (match.status === 'FIGHTING') {
@@ -366,6 +393,7 @@ export class FightClubService implements OnModuleDestroy {
         player.promptIndex = 1;
       }
       match.status = 'FIGHTING';
+      this.clearStartGrace(matchId);
       this.logger.log({ event: 'fight.match.started', matchId });
       this.server.to(matchId).emit('fight:start', {
         matchId,
@@ -407,8 +435,34 @@ export class FightClubService implements OnModuleDestroy {
         )
       : undefined;
     if (match?.status !== 'LOBBY' || player?.socketId !== socketId) return;
+    await this.cancelLobby(match);
+  }
+
+  private scheduleStartGrace(matchId: string) {
+    this.clearStartGrace(matchId);
+    const timer = setTimeout(() => {
+      this.startGraceTimers.delete(matchId);
+      const match = this.activeMatches.get(matchId);
+      if (match?.status !== 'LOBBY' || !match.player2.id) return;
+      void this.cancelLobby(match).catch((error: unknown) =>
+        this.logger.error(error),
+      );
+    }, START_GRACE_MS);
+    timer.unref();
+    this.startGraceTimers.set(matchId, timer);
+  }
+
+  private clearStartGrace(matchId: string) {
+    const timer = this.startGraceTimers.get(matchId);
+    if (timer) clearTimeout(timer);
+    this.startGraceTimers.delete(matchId);
+  }
+
+  private async cancelLobby(match: MatchState) {
+    const { matchId } = match;
     this.activeMatches.delete(matchId);
     this.clearCadence(match);
+    this.clearStartGrace(matchId);
     this.server.emit('fight:challenge_removed', { matchId });
     this.server
       .to(matchId)

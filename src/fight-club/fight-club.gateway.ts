@@ -118,11 +118,15 @@ export class FightClubGateway
       client.id,
       payload,
     );
-    this.server.emit(
-      'fight:challenges',
-      this.fightClubService.listChallenges(),
-    );
-    this.server.emit('fight:challenge_created', challenge);
+    const listed = this.fightClubService.listChallenges();
+    this.server.emit('fight:challenges', listed);
+    // An existing challenge that already has a challenger is not on the board:
+    // only its creator needs to hear about it, to be sent into the duel.
+    if (listed.some(({ id }) => id === challenge.id)) {
+      this.server.emit('fight:challenge_created', challenge);
+    } else {
+      client.emit('fight:challenge_created', challenge);
+    }
     return challenge;
   }
 
