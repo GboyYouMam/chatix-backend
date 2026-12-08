@@ -8,6 +8,16 @@ import { ConfigService } from '@nestjs/config';
 import { FightReactionLogRepository } from './fight-reaction-log.repository';
 
 const PRUNE_INTERVAL_MS = 10 * 60_000;
+const DEFAULT_TTL_HOURS = 720;
+
+const LEFT_HAND = new Set('QWERTASDFGZXCVB');
+const KEYBOARD_ROWS: [string, string][] = [
+  ['top', 'QWERTYUIOP'],
+  ['home', 'ASDFGHJKL'],
+  ['bottom', 'ZXCVBNM'],
+];
+const keyboardRow = (key: string) =>
+  KEYBOARD_ROWS.find(([, keys]) => keys.includes(key))?.[0] ?? null;
 
 type Cell = string | number | null;
 export type SummaryKind = 'player' | 'symbol';
@@ -22,7 +32,9 @@ export class FightReactionLogService implements OnModuleInit, OnModuleDestroy {
     private readonly repository: FightReactionLogRepository,
     config: ConfigService,
   ) {
-    this.ttlMs = (config.get<number>('FIGHT_LOG_TTL_HOURS') ?? 48) * 3_600_000;
+    this.ttlMs =
+      (config.get<number>('FIGHT_LOG_TTL_HOURS') ?? DEFAULT_TTL_HOURS) *
+      3_600_000;
   }
 
   onModuleInit() {
@@ -50,9 +62,40 @@ export class FightReactionLogService implements OnModuleInit, OnModuleDestroy {
     return this.repository.listMatches();
   }
 
-  // One row per key press: the raw data set.
+  // One row per key press: the raw data set, plus columns derived from it so
+  // one file is enough for the analysis. Rows arrive ordered by match and time.
   async exportCsv(matchId?: string, excel = false): Promise<string> {
     const rows = await this.repository.findForExport(matchId);
+    const matchStart = new Map<string, number>();
+    // "match:user:promptIndex" of every symbol the player got wrong.
+    const missed = new Set<string>();
+    const derived = rows.map((row) => {
+      const at = row.pressedAt.getTime();
+      if (!matchStart.has(row.matchId)) matchStart.set(row.matchId, at);
+      const player = `${row.matchId}:${row.userId}`;
+      if (row.result !== 'hit') missed.add(`${player}:${row.promptIndex}`);
+      return {
+        msIntoMatch: at - (matchStart.get(row.matchId) ?? at),
+        hand: /^[A-Z]$/.test(row.promptKey)
+          ? LEFT_HAND.has(row.promptKey)
+            ? 'left'
+            : 'right'
+          : null,
+        keyboardRow: keyboardRow(row.promptKey),
+        scoreState:
+          row.hpSelf > row.hpEnemy
+            ? 'winning'
+            : row.hpSelf < row.hpEnemy
+              ? 'losing'
+              : 'level',
+        // First-try hit on any symbol but the first, which includes page load.
+        isClean:
+          row.result === 'hit' && row.attempt === 1 && row.promptIndex > 1
+            ? 1
+            : 0,
+        afterError: missed.has(`${player}:${row.promptIndex - 1}`) ? 1 : 0,
+      };
+    });
     return toCsv(
       [
         'match_id',
@@ -72,8 +115,14 @@ export class FightReactionLogService implements OnModuleInit, OnModuleDestroy {
         'stake_type',
         'stake_amount',
         'pressed_at',
+        'ms_into_match',
+        'hand',
+        'keyboard_row',
+        'score_state',
+        'is_clean',
+        'after_error',
       ],
-      rows.map((row) => [
+      rows.map((row, index) => [
         row.matchId,
         row.userId,
         row.promptIndex,
@@ -91,6 +140,12 @@ export class FightReactionLogService implements OnModuleInit, OnModuleDestroy {
         row.stakeType,
         row.stakeAmount,
         row.pressedAt.toISOString(),
+        derived[index].msIntoMatch,
+        derived[index].hand,
+        derived[index].keyboardRow,
+        derived[index].scoreState,
+        derived[index].isClean,
+        derived[index].afterError,
       ]),
       excel,
     );
