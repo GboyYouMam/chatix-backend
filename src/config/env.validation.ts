@@ -55,11 +55,11 @@ class EnvConfig {
   @IsBoolean()
   ROOMS_AUTO_APPROVE = true;
   @Transform(({ value }) =>
-    value === '' || value === undefined ? 48 : Number(value),
+    value === '' || value === undefined ? 720 : Number(value),
   )
   @IsInt()
   @Min(1)
-  FIGHT_LOG_TTL_HOURS = 48;
+  FIGHT_LOG_TTL_HOURS = 720;
 }
 
 export type EnvConfigValues = InstanceType<typeof EnvConfig>;

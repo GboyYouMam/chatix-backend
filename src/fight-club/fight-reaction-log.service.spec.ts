@@ -69,14 +69,23 @@ describe('FightReactionLogService', () => {
 
   it('exports a header-only CSV when there is nothing logged', async () => {
     expect(await service.exportCsv()).toBe(
-      'match_id,user_id,prompt_index,prompt_id,prompt_key,pressed_key,result,attempt,reaction_ms,client_reaction_ms,input,combo_before,hp_self,hp_enemy,stake_type,stake_amount,pressed_at\r\n',
+      'match_id,user_id,prompt_index,prompt_id,prompt_key,pressed_key,result,attempt,reaction_ms,client_reaction_ms,input,combo_before,hp_self,hp_enemy,stake_type,stake_amount,pressed_at,ms_into_match,hand,keyboard_row,score_state,is_clean,after_error\r\n',
     );
   });
 
   it('exports one line per key press and neutralises unsafe pressed keys', async () => {
     repository.findForExport.mockResolvedValue([
       row,
-      { ...row, pressedKey: ',', result: 'wrong_key' },
+      {
+        ...row,
+        promptIndex: 4,
+        promptKey: 'P',
+        pressedKey: ',',
+        result: 'wrong_key',
+        hpSelf: 5,
+        pressedAt: new Date('2026-12-08T10:00:01.500Z'),
+      },
+      { ...row, promptIndex: 5, promptKey: 'M', hpSelf: 12 },
       {
         ...row,
         pressedKey: '=',
@@ -88,10 +97,13 @@ describe('FightReactionLogService', () => {
     const lines = (await service.exportCsv('match-1')).trimEnd().split('\r\n');
     expect(repository.findForExport).toHaveBeenCalledWith('match-1');
     expect(lines[1]).toBe(
-      'match-1,user-1,3,prompt-1,Q,Q,hit,1,412,371,key,2,30,12,aura,50,2026-12-08T10:00:00.000Z',
+      'match-1,user-1,3,prompt-1,Q,Q,hit,1,412,371,key,2,30,12,aura,50,2026-12-08T10:00:00.000Z,0,left,top,winning,1,0',
     );
-    expect(lines[2]).toContain(',Q,",",wrong_key,');
-    expect(lines[3]).toContain(",Q,'=,wrong_key,1,412,,,2,");
+    expect(lines[2]).toContain(',P,",",wrong_key,');
+    expect(lines[2]).toMatch(/,1500,right,top,losing,0,0$/);
+    // The symbol right after a missed one is flagged for post-error analysis.
+    expect(lines[3]).toMatch(/,M,Q,hit,.*,right,bottom,level,1,1$/);
+    expect(lines[4]).toContain(",Q,'=,wrong_key,1,412,,,2,");
   });
 
   it('summarises per symbol and per player', async () => {
