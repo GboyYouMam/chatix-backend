@@ -2,7 +2,7 @@ import { randomInt, randomUUID } from 'node:crypto';
 import type { FightPrompt } from './types/types';
 
 export const MIN_REACTION_MS = 120;
-export const STUN_MS = 1000;
+export const STUN_MS = 400;
 export const HIT_COOLDOWN_MS = 150;
 
 const KEYS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';

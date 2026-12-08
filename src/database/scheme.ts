@@ -570,3 +570,40 @@ export const profileEffects = pgTable(
     ),
   }),
 );
+
+// One row per key press in a fight-club duel. Short-lived research data:
+// rows older than FIGHT_LOG_TTL_HOURS are pruned by FightReactionLogService.
+export const fightReactionLogs = pgTable(
+  'fight_reaction_logs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    matchId: uuid('match_id').notNull(),
+    userId: uuid('user_id')
+      .references(() => users.id, { onDelete: 'cascade' })
+      .notNull(),
+    promptId: uuid('prompt_id').notNull(),
+    promptIndex: integer('prompt_index').notNull(),
+    promptKey: varchar('prompt_key', { length: 1 }).notNull(),
+    pressedKey: varchar('pressed_key', { length: 1 }).notNull(),
+    result: varchar('result', { length: 10 }).notNull(),
+    attempt: integer('attempt').notNull(),
+    reactionMs: integer('reaction_ms').notNull(),
+    clientReactionMs: integer('client_reaction_ms'),
+    input: varchar('input', { length: 5 }),
+    comboBefore: integer('combo_before').notNull(),
+    hpSelf: integer('hp_self').notNull(),
+    hpEnemy: integer('hp_enemy').notNull(),
+    stakeType: varchar('stake_type', { length: 20 }).notNull(),
+    stakeAmount: integer('stake_amount').notNull(),
+    pressedAt: timestamp('pressed_at', { withTimezone: true }).notNull(),
+  },
+  (table) => ({
+    pressedAtIdx: index('fight_reaction_logs_pressed_at_idx').on(
+      table.pressedAt,
+    ),
+    matchIdx: index('fight_reaction_logs_match_idx').on(
+      table.matchId,
+      table.pressedAt,
+    ),
+  }),
+);
